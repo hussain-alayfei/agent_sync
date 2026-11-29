@@ -1,0 +1,127 @@
+<!-- Approval call section of the newsroom page (reference). It expects, elsewhere on the page:
+     #key (publish key), #title, #text (the story), #model (anchor voice model), #send (send button),
+     #status (message line), #log (history table), and const $ = id => document.getElementById(id). -->
+  <section id="call-box" hidden>
+    <h2>اعتماد بالاتصال قبل البث</h2>
+    <p style="font-size:14px;line-height:1.8;margin:0 0 10px">وكيل غرفة الأخبار يتصل على المحرر، يقرأ له العنوان وملخص الخبر، ويسأله: نعتمده للنشرة الحين؟ إذا اعتمد، ينرسل الخبر للمذيعة تلقائياً.</p>
+    <div class="row">
+      <label for="callee" style="margin:0">نتصل على</label>
+      <select id="callee"></select>
+      <button id="call">اتصل للاعتماد</button>
+    </div>
+    <table id="call-steps"></table>
+    <div id="call-result" style="font-size:15px;margin-top:12px"></div>
+    <details id="call-transcript" style="margin-top:10px;font-size:14px" hidden><summary>نص المكالمة</summary><div id="call-lines" style="line-height:1.9;margin-top:8px"></div></details>
+  </section>
+
+<script>
+// Show the section only when the server has calls set up, and list the callee names.
+fetch('/api/config').then(r => r.json()).then(c => {
+  if (c.callsEnabled && c.callees.length) {
+    for (const p of c.callees) $('callee').add(new Option(p.name, p.id))
+    $('call-box').hidden = false
+  }
+})
+
+// ---------- approval call ----------
+const STEPS = [['ringing', 'يرن الجوال'], ['in_call', 'في المكالمة'], ['processing', 'يقرأ النتيجة'], ['done', 'انتهت المكالمة']]
+const DECISION = { approve: 'اعتمد الخبر', reject: 'رفض الخبر', hold: 'خلاه معلّق' }
+function showSteps (status) {
+  const t = $('call-steps'); t.innerHTML = ''
+  const reached = STEPS.findIndex(s => s[0] === status)
+  STEPS.forEach(([id, label], i) => {
+    const tr = document.createElement('tr')
+    tr.innerHTML = '<td></td><td></td>'
+    tr.cells[0].textContent = i < reached || status === 'done' ? '✓' : i === reached ? '…' : ''
+    tr.cells[1].textContent = label
+    if (i > reached && status !== 'done') tr.style.color = 'var(--muted)'
+    t.append(tr)
+  })
+}
+
+$('call').onclick = async () => {
+  const text = $('text').value.trim()
+  const key = $('key').value.trim()
+  if (!key) { $('status').textContent = 'اكتب مفتاح النشر أول.'; $('status').className = 'bad'; return }
+  if (!text) { $('status').textContent = 'اكتب نص الخبر أول.'; $('status').className = 'bad'; return }
+  localStorage.setItem('publishKey', key)
+  $('call').disabled = true; $('send').disabled = true
+  $('call-result').textContent = ''; $('call-transcript').hidden = true
+  showSteps('starting')
+  try {
+    const r = await fetch('/api/call', { method: 'POST', headers: { 'content-type': 'application/json', 'x-publish-key': key },
+      body: JSON.stringify({ callee: $('callee').value, title: $('title').value, text, model: $('model').value }) })
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.error === 'wrong publish key' ? 'مفتاح النشر غلط' : j.error)
+    await follow(j.id, key)
+  } catch (e) { $('call-result').textContent = 'ما تم الاتصال: ' + e.message; $('call-result').style.color = 'var(--accent)' }
+  $('call').disabled = false; $('send').disabled = false
+}
+
+async function follow (id, key) {
+  const until = Date.now() + 6 * 60 * 1000
+  while (Date.now() < until) {
+    await new Promise(r => setTimeout(r, 2500))
+    const r = await fetch('/api/call?id=' + id, { headers: { 'x-publish-key': key } })
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.error)
+    const c = j.call
+    showSteps(c.status)
+    if (j.transcript.length) {
+      $('call-transcript').hidden = false
+      $('call-lines').innerHTML = ''
+      for (const t of j.transcript) {
+        const d = document.createElement('div')
+        d.textContent = (t.role === 'agent' ? 'الوكيل: ' : (c.callee_name || 'المحرر') + ': ') + t.message
+        $('call-lines').append(d)
+      }
+    }
+    if (c.status === 'failed') { $('call-result').style.color = 'var(--accent)'; $('call-result').textContent = 'ما اكتملت المكالمة. الخبر ما انرسل.'; return }
+    if (c.status === 'done') {
+      const res = $('call-result'); res.style.color = ''
+      let line = `${c.callee_name || 'المحرر'} ${DECISION[c.decision] || DECISION.hold}`
+      if (c.error === 'no answer') line = 'ما رد أحد على المكالمة. الخبر معلّق وما انرسل.'
+      else if (c.decision === 'approve' && c.story_id) line += ` — وانرسل للمذيعة (رقم ${c.story_id}).`
+      else if (c.decision === 'approve') line += ' — جاري الإرسال للمذيعة…'
+      else line += ' — الخبر ما انرسل.'
+      if (c.note) line += ` ملاحظته: «${c.note}»`
+      res.textContent = line
+      if (c.decision === 'approve' && !c.story_id) continue
+      if (c.story_id) addLog(`${$('title').value || 'بدون عنوان'} — اعتمده ${c.callee_name || 'المحرر'} بالاتصال — رقم ${c.story_id}`)
+      return
+    }
+  }
+  $('call-result').textContent = 'المكالمة طوّلت أكثر من المتوقع. شيك السجل بعد شوي.'
+}
+
+function addLog (text) {
+  const tr = document.createElement('tr')
+  tr.innerHTML = `<td>${new Date().toLocaleTimeString('ar-LB')}</td><td></td>`
+  tr.lastChild.textContent = text
+  const log = $('log'); if (log.rows[0].cells[0].textContent === '—') log.innerHTML = ''
+  log.prepend(tr)
+}
+
+$('send').onclick = async () => {
+  const text = $('text').value.trim()
+  const key = $('key').value.trim()
+  if (!key) { $('status').textContent = 'اكتب مفتاح النشر أول.'; $('status').className = 'bad'; return }
+  if (!text) { $('status').textContent = 'اكتب نص الخبر أول.'; $('status').className = 'bad'; return }
+  localStorage.setItem('publishKey', key)
+  $('send').disabled = true
+  try {
+    const r = await fetch('/api/publish', { method: 'POST', headers: { 'content-type': 'application/json', 'x-publish-key': key },
+      body: JSON.stringify({ title: $('title').value, text, model: $('model').value }) })
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.error === 'wrong publish key' ? 'مفتاح النشر غلط' : j.error)
+    $('status').className = ''
+    $('status').textContent = `أُرسل (رقم ${j.id}). كل شاشة مذيعة مفتوحة تبدأ القراءة الآن.`
+    const tr = document.createElement('tr')
+    tr.innerHTML = `<td>${new Date().toLocaleTimeString('ar-LB')}</td><td></td>`
+    tr.lastChild.textContent = `${$('title').value || 'بدون عنوان'} — ${text.length} حرف — ${$('model').selectedOptions[0].text} — رقم ${j.id}`
+    const log = $('log'); if (log.rows[0].cells[0].textContent === '—') log.innerHTML = ''
+    log.prepend(tr)
+  } catch (e) { $('status').className = 'bad'; $('status').textContent = 'فشل الإرسال: ' + e.message }
+  $('send').disabled = false
+}
+</script>

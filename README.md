@@ -18,6 +18,8 @@ Your newsroom backend ──x-api-key──►  Zaid backend  (this folder, one 
 Your website (viewers) ──/api/public/viewer-token or the /watch iframe──► LiveKit room
 ```
 
+**New: newsroom approval call.** [newsroom-call/](newsroom-call/README.md): the newsroom site phones an editor through an ElevenLabs agent, asks «نعتمده للنشرة الحين؟», and sends the story on air on a yes. Agent, prompt, APIs, database, phone number (Twilio now, official Saudi number next) and how to fit it into your platform. Claude Code: start with [newsroom-call/CLAUDE.md](newsroom-call/CLAUDE.md).
+
 **Integration guide:** start with [docs/README.md](docs/README.md) (how it works, requirements, setup,
 connecting your backend and website, real-time timings, troubleshooting). Endpoints: [API.md](API.md).
 
