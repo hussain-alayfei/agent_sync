@@ -1,0 +1,36 @@
+# On every push to master, comment on issue #1 ("Repo updates") with the new commits and mention Firas,
+# so GitHub notifies him (web, and email if his notification settings allow it).
+name: Notify Firas of updates
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comment on the updates issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const commits = context.payload.commits || []
+            const lines = commits.map(c => `- [\`${c.id.slice(0, 7)}\`](${c.url}) ${c.message.split('\n')[0]}`)
+            const compare = context.payload.compare
+            const body = [
+              `@Firas-92 new update on \`master\` by @${context.actor}:`,
+              '',
+              ...(lines.length ? lines : ['- (no commit details)']),
+              '',
+              compare ? `What changed: ${compare}` : ''
+            ].join('\n')
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: 1,
+              body
+            })
